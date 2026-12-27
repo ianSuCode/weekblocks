@@ -57,4 +57,6 @@ Settings such as the first hour, number of hours, step size and colors are in `s
 
 ## Deployment
 
-Every push to `main` builds the app and publishes it to GitHub Pages through `.github/workflows/deploy.yml`.
+The live demo is a copy of a `main` build kept in the [iansucode.github.io](https://github.com/ianSuCode/iansucode.github.io) repository under `weekly-schedule/`.
+
+Every push to `main` also runs `.github/workflows/deploy.yml`, which lints, builds and publishes `dist/` to the `gh-pages` branch. To serve the app from this repository instead, set **Settings → Pages → Source** to the `gh-pages` branch.
