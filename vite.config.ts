@@ -4,7 +4,7 @@ import tailwindcss from '@tailwindcss/vite'
 
 // https://vite.dev/config/
 export default defineConfig({
-  // Relative paths so the build works on GitHub Pages (/weekly-schedule/) and locally.
+  // Relative paths so the build works on GitHub Pages (/weekblocks/) and locally.
   base: './',
   plugins: [react(), tailwindcss()],
 })

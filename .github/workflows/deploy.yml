@@ -1,7 +1,7 @@
 name: Deploy to GitHub Pages
 
 # Builds the app and publishes dist/ to the gh-pages branch,
-# which GitHub Pages serves at https://iansucode.github.io/weekly-schedule/
+# which GitHub Pages serves at https://iansucode.github.io/weekblocks/
 on:
   push:
     branches: [main]
@@ -25,6 +25,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run lint
+      - run: npm test
       - run: npm run build
       - uses: peaceiris/actions-gh-pages@v4
         with:

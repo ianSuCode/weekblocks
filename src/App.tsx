@@ -1,211 +1,541 @@
-import { useState } from 'react';
-import type { Layout } from 'react-grid-layout';
-import ActivityList from './components/ActivityList';
-import WeeklySchedule from './components/WeeklySchedule';
-import './App.css';
-import type { Activity, ScheduleState } from './types';
-import AppContext, { type AppSettings } from './context/app-context';
-import { Dialog, DialogBackdrop, DialogPanel } from '@headlessui/react';
-import { usePersistentState } from './hooks/usePersistentState';
-import { defaultActivities } from './defaultActivities';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent,
+} from 'react';
+import type { Activity, Block, Placement, Settings } from './types';
+import ActivityForm from './components/ActivityForm';
+import ActivityPanel from './components/ActivityPanel';
+import BlockEditor from './components/BlockEditor';
+import Icon from './components/Icon';
+import Modal from './components/Modal';
+import SettingsDialog from './components/SettingsDialog';
+import SlotPicker from './components/SlotPicker';
+import WeekGrid from './components/WeekGrid';
+import { useBlockDrag, type DragSource } from './hooks/useBlockDrag';
+import { useMediaQuery } from './hooks/useMediaQuery';
+import { useNow } from './hooks/useNow';
+import { usePlan } from './hooks/usePlan';
+import { DAY_NAMES, formatDuration, formatTime, shortDay } from './lib/format';
+import {
+  STEP,
+  clamp,
+  firstFreeSlot,
+  maxDuration,
+  nearestFreeStart,
+  orderedDays,
+  stepStart,
+  totalMinutes,
+  visibleRange,
+} from './lib/schedule';
+import { loadSettings, saveSettings } from './lib/storage';
 
-const settings: AppSettings = {
-  startHour: 6, // 6 AM
-  dayHourCount: 14, // 6 AM to 8 PM
-  daysOfWeek: ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'],
-  minuteStep: 5,
-  colorMap: {
-    green: 'bg-green-200',
-    blue: 'bg-blue-200',
-    red: 'bg-red-200',
-    yellow: 'bg-yellow-200',
-    purple: 'bg-purple-200',
-  },
-};
+type OpenDialog =
+  | { type: 'activities' }
+  | { type: 'settings' }
+  | { type: 'slot'; slot: Placement }
+  | { type: 'block'; id: string }
+  /** With a `slot`, the new activity is placed there once saved. */
+  | { type: 'activity'; activity: Activity | null; slot?: Placement };
 
-const DAY_COUNT = settings.daysOfWeek.length;
-const ROW_COUNT = (settings.dayHourCount * 60) / settings.minuteStep;
-
-// Find the first free slot (earliest day, then earliest time) that fits `height` rows.
-function findAvailablePosition(layouts: Layout[], height: number) {
-  const occupied = Array.from({ length: DAY_COUNT }, () =>
-    Array(ROW_COUNT).fill(false)
-  );
-  layouts.forEach((item) => {
-    for (let x = item.x; x < item.x + item.w; x++) {
-      for (let y = item.y; y < item.y + item.h; y++) {
-        if (x >= 0 && x < DAY_COUNT && y >= 0 && y < ROW_COUNT) {
-          occupied[x][y] = true;
-        }
-      }
-    }
-  });
-
-  for (let x = 0; x < DAY_COUNT; x++) {
-    for (let y = 0; y <= ROW_COUNT - height; y++) {
-      let canFit = true;
-      for (let h = 0; h < height; h++) {
-        if (occupied[x][y + h]) {
-          canFit = false;
-          break;
-        }
-      }
-      if (canFit) return { x, y };
-    }
-  }
-  return null;
+interface Toast {
+  id: number;
+  text: string;
+  undo: boolean;
 }
 
 function App() {
-  const [activities, setActivities] = usePersistentState<Activity[]>(
-    'weekly-schedule:activities',
-    defaultActivities
-  );
-  const [schedule, setSchedule] = usePersistentState<ScheduleState>(
-    'weekly-schedule:schedule',
-    { layouts: [], items: {} }
-  );
-  const [open, setOpen] = useState(false);
-  const [message, setMessage] = useState('');
+  const { plan, commit, undo, redo, canUndo, canRedo } = usePlan();
+  const { activities, blocks } = plan;
+  const [settings, setSettings] = useState(loadSettings);
+  const [dialog, setDialog] = useState<OpenDialog | null>(null);
+  const [toast, setToast] = useState<Toast | null>(null);
+  const [freshId, setFreshId] = useState<string | null>(null);
+  const now = useNow();
+  const [viewedDay, setViewedDay] = useState(now.day);
 
-  const handleAddToSchedule = (activity: Activity) => {
-    const height = Math.max(
-      1,
-      Math.min(ROW_COUNT, Math.round(activity.minutes / settings.minuteStep))
+  const hasSidebar = useMediaQuery('(min-width: 1024px)');
+  const singleDay = useMediaQuery('(max-width: 719px)');
+
+  const canvasRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+
+  const week = useMemo(
+    () => orderedDays(settings.weekStart),
+    [settings.weekStart],
+  );
+  const days = singleDay ? [viewedDay] : week;
+  const range = useMemo(
+    () => visibleRange(settings, blocks),
+    [settings, blocks],
+  );
+
+  const closeDialog = () => setDialog(null);
+  const notify = (text: string, canRevert = true) =>
+    setToast({ id: Date.now(), text, undo: canRevert });
+  const describe = (p: Placement) =>
+    `${DAY_NAMES[p.day]} at ${formatTime(p.start, settings.clock)}`;
+
+  const setBlocks = (next: Block[], tag?: string) =>
+    commit({ activities, blocks: next }, tag);
+  const replaceBlock = (block: Block, tag?: string) =>
+    setBlocks(
+      blocks.map((b) => (b.id === block.id ? block : b)),
+      tag,
     );
-    const pos = findAvailablePosition(schedule.layouts, height);
-    if (!pos) {
-      setMessage(`No free time left for "${activity.title}" this week.`);
+
+  // ---- Placing activities -------------------------------------------------
+
+  const place = (activity: Activity, at: Placement, list = activities) => {
+    const block: Block = {
+      ...at,
+      id: crypto.randomUUID(),
+      activityId: activity.id,
+      note: '',
+    };
+    commit({ activities: list, blocks: [...blocks, block] });
+    setFreshId(block.id);
+    if (singleDay) setViewedDay(at.day);
+    notify(`${activity.title} added on ${describe(at)}.`);
+  };
+
+  const placeInSlot = (
+    activity: Activity,
+    slot: Placement,
+    list?: Activity[],
+  ) =>
+    place(
+      activity,
+      { ...slot, duration: Math.min(slot.duration, activity.minutes) },
+      list,
+    );
+
+  const placeNext = (activity: Activity) => {
+    const day = singleDay ? viewedDay : now.day;
+    const from =
+      day === now.day
+        ? { day, start: Math.ceil(now.minutes / 15) * 15 }
+        : { day, start: range.start };
+    const slot = firstFreeSlot(blocks, activity.minutes, range, week, from);
+    closeDialog();
+    if (slot) place(activity, slot);
+    else {
+      notify(
+        `No opening of ${formatDuration(activity.minutes)} left this week.`,
+        false,
+      );
+    }
+  };
+
+  const onDrop = (source: DragSource, at: Placement) => {
+    if (source.kind === 'new') {
+      const activity = activities.find((a) => a.id === source.activityId);
+      if (activity) place(activity, at);
       return;
     }
-    const id = `${Date.now()}`;
-    const layout: Layout = {
-      i: id,
-      x: pos.x,
-      y: pos.y,
-      w: 1,
-      h: height,
-      minH: 1,
-      minW: 1,
-      maxW: 1, // Cannot resize width
-      isBounded: true,
-    };
-    setSchedule((prev) => ({
-      layouts: [...prev.layouts, layout],
-      items: { ...prev.items, [id]: { title: activity.title, activity } },
-    }));
-    setMessage(`Added "${activity.title}" to the schedule.`);
-  };
-
-  const handleLayoutChange = (layouts: Layout[]) => {
-    setSchedule((prev) => ({ ...prev, layouts }));
-  };
-
-  const handleRemoveItem = (id: string) => {
-    setSchedule((prev) => {
-      const items = { ...prev.items };
-      delete items[id];
-      return { layouts: prev.layouts.filter((l) => l.i !== id), items };
-    });
-  };
-
-  const handleClearSchedule = () => {
-    if (window.confirm('Remove every activity from this week?')) {
-      setSchedule({ layouts: [], items: {} });
+    const { block } = source;
+    if (
+      at.day !== block.day ||
+      at.start !== block.start ||
+      at.duration !== block.duration
+    ) {
+      replaceBlock({ ...block, ...at });
     }
+  };
+
+  const { drag, startDrag } = useBlockDrag({
+    canvasRef,
+    scrollRef,
+    days,
+    range,
+    blocks,
+    onDrop,
+  });
+
+  // ---- Editing ------------------------------------------------------------
+
+  const removeBlock = (block: Block) => {
+    const activity = activities.find((a) => a.id === block.activityId);
+    setBlocks(blocks.filter((b) => b.id !== block.id));
+    closeDialog();
+    notify(
+      `${activity?.title ?? 'Block'} removed from ${DAY_NAMES[block.day]}.`,
+    );
+  };
+
+  const saveBlock = (block: Block, copyTo: number[]) => {
+    const copies = copyTo.map((day) => ({
+      ...block,
+      day,
+      id: crypto.randomUUID(),
+    }));
+    setBlocks([
+      ...blocks.map((b) => (b.id === block.id ? block : b)),
+      ...copies,
+    ]);
+    if (singleDay) setViewedDay(block.day);
+    closeDialog();
+    if (copies.length > 0) {
+      notify(`Also added on ${copyTo.map((d) => shortDay(d)).join(', ')}.`);
+    }
+  };
+
+  const saveActivity = (activity: Activity, slot?: Placement) => {
+    const exists = activities.some((a) => a.id === activity.id);
+    const list = exists
+      ? activities.map((a) => (a.id === activity.id ? activity : a))
+      : [...activities, activity];
+    closeDialog();
+    if (slot) placeInSlot(activity, slot, list);
+    else commit({ activities: list, blocks });
+  };
+
+  const deleteActivity = (activity: Activity) => {
+    commit({
+      activities: activities.filter((a) => a.id !== activity.id),
+      blocks: blocks.filter((b) => b.activityId !== activity.id),
+    });
+    closeDialog();
+    notify(`${activity.title} deleted.`);
+  };
+
+  const clearWeek = () => {
+    setBlocks([]);
+    notify('Week cleared.');
+  };
+
+  const onBlockKey = (e: ReactKeyboardEvent, block: Block) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const vertical = { ArrowUp: -1, ArrowDown: 1 }[e.key] as -1 | 1 | undefined;
+    const horizontal = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+
+    if (e.key === 'Delete' || e.key === 'Backspace') {
+      e.preventDefault();
+      removeBlock(block);
+    } else if (vertical && e.shiftKey) {
+      e.preventDefault();
+      const duration = clamp(
+        block.duration + vertical * STEP,
+        STEP,
+        maxDuration(blocks, block, range, block.id),
+      );
+      if (duration !== block.duration) {
+        replaceBlock({ ...block, duration }, `resize-${block.id}`);
+      }
+    } else if (vertical) {
+      e.preventDefault();
+      const start = stepStart(blocks, block, vertical, range);
+      if (start !== null) replaceBlock({ ...block, start }, `move-${block.id}`);
+    } else if (horizontal) {
+      e.preventDefault();
+      // Skip days that have no room for this block.
+      for (
+        let i = week.indexOf(block.day) + horizontal;
+        i >= 0 && i < week.length;
+        i += horizontal
+      ) {
+        const start = nearestFreeStart(
+          blocks,
+          { ...block, day: week[i] },
+          range,
+        );
+        if (start !== null) {
+          replaceBlock({ ...block, day: week[i], start }, `move-${block.id}`);
+          if (singleDay) setViewedDay(week[i]);
+          break;
+        }
+      }
+    }
+  };
+
+  // ---- Effects ------------------------------------------------------------
+
+  const updateSettings = (next: Settings) => {
+    setSettings(next);
+    saveSettings(next);
+  };
+
+  const undoAndDismiss = useCallback(() => {
+    undo();
+    setToast(null);
+  }, [undo]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || dialog) return;
+      const key = e.key.toLowerCase();
+      if (key === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) redo();
+        else undoAndDismiss();
+      } else if (key === 'y') {
+        e.preventDefault();
+        redo();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [dialog, redo, undoAndDismiss]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(null), 7000);
+    return () => clearTimeout(timer);
+  }, [toast]);
+
+  // Bring a newly added block into view.
+  useEffect(() => {
+    if (!freshId) return;
+    document
+      .getElementById(`block-${freshId}`)
+      ?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    const timer = setTimeout(() => setFreshId(null), 1200);
+    return () => clearTimeout(timer);
+  }, [freshId]);
+
+  // Open on the start of the day's plans rather than the first empty hours.
+  useEffect(() => {
+    const first = blocks.length
+      ? Math.min(...blocks.map((b) => b.start)) - 30
+      : 8 * 60 - 15;
+    const canvas = canvasRef.current;
+    if (!canvas || !scrollRef.current) return;
+    const perMinute = canvas.offsetHeight / (range.end - range.start);
+    scrollRef.current.scrollTop = (first - range.start) * perMinute;
+    // Only on first render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // ---- Render -------------------------------------------------------------
+
+  const planned = totalMinutes(blocks);
+  const openBlock =
+    dialog?.type === 'block' ? blocks.find((b) => b.id === dialog.id) : null;
+  const openBlockActivity =
+    openBlock && activities.find((a) => a.id === openBlock.activityId);
+  const draggedActivity =
+    drag?.source.kind === 'new' && !drag.preview
+      ? activities.find(
+          (a) => drag.source.kind === 'new' && a.id === drag.source.activityId,
+        )
+      : null;
+
+  const panel = {
+    activities,
+    blocks,
+    onCreate: () => setDialog({ type: 'activity', activity: null }),
+    onEdit: (activity: Activity) => setDialog({ type: 'activity', activity }),
+    onPlace: placeNext,
   };
 
   return (
-    <AppContext.Provider value={settings}>
-      <div className="flex flex-col h-screen">
-        <header className="bg-white shadow-sm p-2 flex">
-          <h1 className="text-2xl font-bold text-gray-800 flex-grow">
-            Weekly Schedule
-          </h1>
+    <div className="flex h-dvh flex-col">
+      <header className="flex items-center gap-1 px-4 py-2.5">
+        <h1 className="text-xl font-extrabold tracking-tight">Weekblocks</h1>
+        <p className="ml-3 truncate text-muted max-sm:hidden">
+          {planned > 0
+            ? `${formatDuration(planned)} planned`
+            : 'Nothing planned yet'}
+        </p>
+        <div className="ml-auto flex items-center gap-0.5">
           <button
-            onClick={handleClearSchedule}
-            className="me-3 px-3 text-sm text-gray-600 rounded hover:bg-gray-100"
-            title="Clear schedule"
+            type="button"
+            className="icon-btn"
+            onClick={undoAndDismiss}
+            disabled={!canUndo}
+            aria-label="Undo"
+            title="Undo (Ctrl+Z)"
           >
-            Clear
+            <Icon name="undo" />
           </button>
-          <button onClick={() => setOpen(true)} title="Activity list">
-            <svg
-              className="w-[28px] h-[28px] text-blue-800"
-              xmlns="http://www.w3.org/2000/svg"
-              width="24"
-              height="24"
-              fill="currentColor"
-              viewBox="0 0 24 24"
+          <button
+            type="button"
+            className="icon-btn max-sm:hidden"
+            onClick={redo}
+            disabled={!canRedo}
+            aria-label="Redo"
+            title="Redo (Ctrl+Shift+Z)"
+          >
+            <Icon name="redo" />
+          </button>
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={clearWeek}
+            disabled={blocks.length === 0}
+            aria-label="Clear week"
+            title="Clear week"
+          >
+            <Icon name="trash" />
+          </button>
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={() => setDialog({ type: 'settings' })}
+            aria-label="Settings"
+            title="Settings"
+          >
+            <Icon name="settings" />
+          </button>
+          {!hasSidebar && (
+            <button
+              type="button"
+              className="btn btn-primary ml-2"
+              onClick={() => setDialog({ type: 'activities' })}
             >
-              <path
-                fillRule="evenodd"
-                d="M11 4.717c-2.286-.58-4.16-.756-7.045-.71A1.99 1.99 0 0 0 2 6v11c0 1.133.934 2.022 2.044 2.007 2.759-.038 4.5.16 6.956.791V4.717Zm2 15.081c2.456-.631 4.198-.829 6.956-.791A2.013 2.013 0 0 0 22 16.999V6a1.99 1.99 0 0 0-1.955-1.993c-2.885-.046-4.76.13-7.045.71v15.081Z"
-                clipRule="evenodd"
+              Activities
+            </button>
+          )}
+        </div>
+      </header>
+
+      {singleDay && (
+        <nav className="day-tabs" aria-label="Day">
+          {week.map((day) => (
+            <button
+              key={day}
+              type="button"
+              aria-pressed={day === viewedDay}
+              aria-label={DAY_NAMES[day]}
+              className={day === now.day ? 'is-today' : ''}
+              onClick={() => setViewedDay(day)}
+            >
+              {shortDay(day)}
+              <i
+                className={
+                  blocks.some((b) => b.day === day) ? 'has-blocks' : ''
+                }
               />
-            </svg>
-          </button>
-        </header>
-        <main className="flex-1 overflow-auto">
-          <WeeklySchedule
-            schedule={schedule}
+            </button>
+          ))}
+        </nav>
+      )}
+
+      <div className="flex min-h-0 flex-1 lg:pl-4">
+        {hasSidebar && (
+          <aside className="w-72 shrink-0 overflow-y-auto pr-4 pb-4">
+            <h2 className="sr-only">Activities</h2>
+            <ActivityPanel
+              {...panel}
+              onDragStart={(e: PointerEvent, a: Activity) =>
+                startDrag(e, {
+                  kind: 'new',
+                  activityId: a.id,
+                  duration: a.minutes,
+                })
+              }
+            />
+          </aside>
+        )}
+        <main className="min-w-0 flex-1">
+          <WeekGrid
+            days={days}
+            range={range}
             activities={activities}
-            onLayoutChange={handleLayoutChange}
-            onRemoveItem={handleRemoveItem}
+            blocks={blocks}
+            clock={settings.clock}
+            now={now}
+            drag={drag}
+            freshId={freshId}
+            canvasRef={canvasRef}
+            scrollRef={scrollRef}
+            onDragStart={(e, kind, block) => startDrag(e, { kind, block })}
+            onOpenBlock={(block) => setDialog({ type: 'block', id: block.id })}
+            onPickSlot={(slot) =>
+              setDialog(
+                activities.length > 0
+                  ? { type: 'slot', slot }
+                  : { type: 'activity', activity: null, slot },
+              )
+            }
+            onBlockKey={onBlockKey}
           />
         </main>
       </div>
-      <Dialog
-        open={open}
-        onClose={() => {
-          setOpen(false);
-          setMessage('');
-        }} className="relative z-10">
-        <DialogBackdrop
-          transition
-          className="fixed inset-0 bg-gray-500/75 transition-opacity data-closed:opacity-0 data-enter:duration-300 data-enter:ease-out data-leave:duration-200 data-leave:ease-in"
-        />
-        <div className="fixed inset-0 z-10 w-screen overflow-y-auto">
-          <div className="flex min-h-full items-end justify-center p-4 text-center sm:items-center sm:p-0">
-            <DialogPanel
-              transition
-              className="relative transform overflow-hidden rounded-lg bg-white text-left shadow-xl transition-all data-closed:translate-y-4 data-closed:opacity-0 data-enter:duration-300 data-enter:ease-out data-leave:duration-200 data-leave:ease-in sm:my-8 sm:w-full sm:max-w-lg data-closed:sm:translate-y-0 data-closed:sm:scale-95"
-            >
-              <button
-                className="ms-4 absolute right-[12px] top-[16px]"
-                onClick={() => {
-                  setOpen(false);
-                  setMessage('');
-                }}
-              >
-                <svg
-                  className="w-[28px] h-[28px] text-red-600"
-                  xmlns="http://www.w3.org/2000/svg"
-                  width="24"
-                  height="24"
-                  fill="currentColor"
-                  viewBox="0 0 24 24"
-                >
-                  <path
-                    fillRule="evenodd"
-                    d="M2 12C2 6.477 6.477 2 12 2s10 4.477 10 10-4.477 10-10 10S2 17.523 2 12Zm7.707-3.707a1 1 0 0 0-1.414 1.414L10.586 12l-2.293 2.293a1 1 0 1 0 1.414 1.414L12 13.414l2.293 2.293a1 1 0 0 0 1.414-1.414L13.414 12l2.293-2.293a1 1 0 0 0-1.414-1.414L12 10.586 9.707 8.293Z"
-                    clipRule="evenodd"
-                  />
-                </svg>
-              </button>
-              <ActivityList
-                activities={activities}
-                onChange={setActivities}
-                onAddToSchedule={handleAddToSchedule}
-              />
-              {message && (
-                <p className="px-4 pb-4 text-sm text-gray-600">{message}</p>
-              )}
-            </DialogPanel>
-          </div>
+
+      {draggedActivity && drag && (
+        <div
+          className="drag-chip"
+          data-color={draggedActivity.color}
+          style={{ transform: `translate(${drag.x + 10}px, ${drag.y + 10}px)` }}
+        >
+          {draggedActivity.title}
         </div>
-      </Dialog>
-    </AppContext.Provider>
+      )}
+
+      <div role="status" className="toast-region">
+        {toast && (
+          <div key={toast.id} className="toast">
+            <span>{toast.text}</span>
+            {toast.undo && canUndo && (
+              <button type="button" onClick={undoAndDismiss}>
+                Undo
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+
+      {dialog?.type === 'activities' && (
+        <Modal title="Activities" onClose={closeDialog}>
+          <ActivityPanel {...panel} />
+        </Modal>
+      )}
+      {dialog?.type === 'settings' && (
+        <SettingsDialog
+          settings={settings}
+          onChange={updateSettings}
+          onClose={closeDialog}
+        />
+      )}
+      {dialog?.type === 'slot' && (
+        <SlotPicker
+          slot={dialog.slot}
+          activities={activities}
+          clock={settings.clock}
+          onPick={(activity) => {
+            closeDialog();
+            placeInSlot(activity, dialog.slot);
+          }}
+          onCreate={() =>
+            setDialog({ type: 'activity', activity: null, slot: dialog.slot })
+          }
+          onClose={closeDialog}
+        />
+      )}
+      {dialog?.type === 'activity' && (
+        <ActivityForm
+          activity={dialog.activity}
+          scheduledCount={
+            blocks.filter((b) => b.activityId === dialog.activity?.id).length
+          }
+          onSave={(activity) => saveActivity(activity, dialog.slot)}
+          onDelete={deleteActivity}
+          onClose={closeDialog}
+        />
+      )}
+      {openBlock && openBlockActivity && (
+        <BlockEditor
+          key={openBlock.id}
+          block={openBlock}
+          activity={openBlockActivity}
+          activities={activities}
+          blocks={blocks}
+          days={week}
+          clock={settings.clock}
+          onSave={saveBlock}
+          onRemove={removeBlock}
+          onEditActivity={(activity) =>
+            setDialog({ type: 'activity', activity })
+          }
+          onClose={closeDialog}
+        />
+      )}
+    </div>
   );
 }
 

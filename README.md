@@ -1,62 +1,68 @@
-# Weekly Schedule
+# Weekblocks
 
-A drag-and-drop weekly planner built with React, TypeScript and Vite.
+Plan a typical week by placing reusable activities on a drag-and-drop grid. Everything stays in your browser: no account, no server.
 
-**Live demo:** https://iansucode.github.io/weekly-schedule/
+![A week planned in Weekblocks](docs/screenshot.png)
 
-## Features
+Weekblocks is the finished, redesigned successor to `weekly-schedule`. The commit history carries over from that project.
 
-- **Activity list**: create, edit and delete reusable activities (title, description, place, duration, color).
-- **Weekly grid**: Sunday to Saturday, 6 AM to 8 PM, in 5-minute steps.
-- **Add to schedule**: an activity drops into the first free slot of the week.
-- **Drag and resize**: move an item to another day or time, or drag its bottom edge to change its length. Items cannot overlap.
-- **Saved in the browser**: activities and the schedule are kept in `localStorage`, so they survive a page reload. Editing an activity updates its name and color on the schedule too.
-- **Clear**: empty the whole week with one button.
+## What it does
 
-## Tech stack
+- **Activities**: create the things you do every week, with a usual length, color, place and description.
+- **Three ways to schedule**: drag an activity onto the week, click an empty time, or press + for the next opening.
+- **No overlaps**: dropping on an occupied time slides the block to the nearest opening that day.
+- **Adjust**: drag a block to move it, drag its bottom edge to change its length, or open it to type exact times.
+- **Repeat and annotate**: copy a block to other days, and give each one its own note.
+- **Undo and redo** for every change.
+- **Phone layout**: one day at a time; long-press a block to drag it.
+- **Settings**: visible hours, first day of the week, 12- or 24-hour clock. Light and dark follow your system.
 
-- React 19 + TypeScript
-- Vite 6
-- Tailwind CSS 4
-- [react-grid-layout](https://github.com/react-grid-layout/react-grid-layout) for the drag-and-drop grid
-- [Headless UI](https://headlessui.com/) for dialogs
+### Keyboard
+
+| Key | Action |
+| --- | --- |
+| Enter | Open the focused block |
+| Arrow keys | Move it by 5 minutes or a day |
+| Shift + Up / Down | Shorten or lengthen it |
+| Delete | Remove it |
+| Ctrl/Cmd + Z, Ctrl/Cmd + Shift + Z | Undo, redo |
 
 ## Run locally
 
-Requires Node.js 20 or newer.
+Requires Node.js 22.12 or newer.
 
 ```bash
 npm install
 npm run dev
 ```
 
-Then open http://localhost:5173.
-
-Other scripts:
-
 | Command | What it does |
 | --- | --- |
 | `npm run build` | Type-check and build to `dist/` |
 | `npm run preview` | Serve the built app |
+| `npm test` | Run the unit tests |
 | `npm run lint` | Run ESLint |
+
+Built with React 19, TypeScript, Vite and Tailwind CSS 4.
 
 ## Project structure
 
 ```
 src/
-  App.tsx                    App settings, schedule state, "add to schedule" logic
-  components/
-    ActivityList.tsx         Activity cards with edit / delete / add buttons
-    ActivityForm.tsx         Create / edit form
-    WeeklySchedule.tsx       The weekly grid (react-grid-layout)
-  hooks/usePersistentState.ts  useState backed by localStorage
-  defaultActivities.ts       Sample activities for the first visit
+  App.tsx              State, dialogs and every edit to the plan
+  components/          Week grid, activity list, forms
+  hooks/
+    useBlockDrag.ts    Mouse and touch dragging, auto-scroll
+    usePlan.ts         The plan, with undo and saving
+  lib/
+    schedule.ts        Pure time logic: gaps, conflicts, snapping
+    storage.ts         Loading, validating and converting saved data
 ```
 
-Settings such as the first hour, number of hours, step size and colors are in `src/App.tsx`.
+## Data
+
+The plan is stored in `localStorage` under `weekblocks:plan`. On first run, data saved by `weekly-schedule` is imported if it exists on the same origin (for example, both apps served from the same `github.io` domain). The old data is left untouched.
 
 ## Deployment
 
-The live demo is a copy of a `main` build kept in the [iansucode.github.io](https://github.com/ianSuCode/iansucode.github.io) repository under `weekly-schedule/`.
-
-Every push to `main` also runs `.github/workflows/deploy.yml`, which lints, builds and publishes `dist/` to the `gh-pages` branch. To serve the app from this repository instead, set **Settings → Pages → Source** to the `gh-pages` branch.
+Every push to `main` lints, tests and builds the app, then publishes `dist/` to the `gh-pages` branch. To serve it, set **Settings → Pages → Source** to the `gh-pages` branch once.
