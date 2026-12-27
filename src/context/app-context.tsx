@@ -1,9 +1,19 @@
 import { createContext } from 'react';
 
-export default createContext({
+export interface AppSettings {
+  dayHourCount: number;
+  startHour: number;
+  daysOfWeek: string[];
+  minuteStep: number;
+  colorMap: Record<string, string>;
+}
+
+const AppContext = createContext<AppSettings>({
   dayHourCount: 0,
   startHour: 0,
-  daysOfWeek: [] as string[],
+  daysOfWeek: [],
   minuteStep: 0,
-  colorMap: {} as Record<string, string>,
+  colorMap: {},
 });
+
+export default AppContext;

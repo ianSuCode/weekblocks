@@ -9,12 +9,13 @@ export interface Activity {
   color: string;
 }
 
-export interface SchelduleItem {
+export interface ScheduleItem {
   title: string;
   activity: Activity;
   remark?: string;
 }
 
-export interface SchelduleItemDetail extends SchelduleItem {
-  layout: Layout
+export interface ScheduleState {
+  layouts: Layout[];
+  items: Record<string, ScheduleItem>;
 }

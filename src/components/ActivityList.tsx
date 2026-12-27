@@ -1,4 +1,4 @@
-import { useEffect, useState, useContext } from 'react';
+import { useState, useContext } from 'react';
 import {
   Dialog,
   DialogBackdrop,
@@ -10,62 +10,21 @@ import type { Activity } from '../types';
 import AppContext from '../context/app-context';
 
 interface ActivityListProps {
+  activities: Activity[];
+  onChange: (activities: Activity[]) => void;
   onAddToSchedule: (activity: Activity) => void;
 }
 
-const ActivityList: React.FC<ActivityListProps> = ({ onAddToSchedule }) => {
+const ActivityList: React.FC<ActivityListProps> = ({
+  activities,
+  onChange,
+  onAddToSchedule,
+}) => {
   const { colorMap } = useContext(AppContext);
-  const [activities, setActivities] = useState<Activity[]>([]);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [selectedActivity, setSelectedActivity] = useState<Activity | null>(
     null
   );
-
-  useEffect(() => {
-    const mockActivities: Activity[] = [
-      {
-        id: 1,
-        title: 'Morning Yoga',
-        desc: 'Start the day with gentle stretching and meditation',
-        address: 'Home Studio',
-        minutes: 45,
-        color: 'green',
-      },
-      {
-        id: 2,
-        title: 'Team Meeting',
-        desc: 'Weekly sync with the development team',
-        address: 'Conference Room B',
-        minutes: 60,
-        color: 'blue',
-      },
-      {
-        id: 5,
-        title: 'Evening Walk',
-        desc: 'Relaxing walk in the park',
-        address: 'Central Park',
-        minutes: 120,
-        color: 'red',
-      },
-      {
-        id: 3,
-        title: 'Lunch Break',
-        desc: 'Lunch with colleagues',
-        address: 'Cafe Downtown',
-        minutes: 30,
-        color: 'purple',
-      },
-      {
-        id: 4,
-        title: 'Project Review',
-        desc: 'Review the progress of the current project',
-        address: 'Office',
-        minutes: 90,
-        color: 'yellow',
-      },
-    ];
-    setActivities(mockActivities);
-  }, []);
 
   const handleCreateClick = () => {
     setSelectedActivity(null);
@@ -80,22 +39,20 @@ const ActivityList: React.FC<ActivityListProps> = ({ onAddToSchedule }) => {
   const handleSave = (activity: Activity) => {
     if (selectedActivity === null) {
       // Create a new activity
-      activity.id = Date.now();
-      setActivities([...activities, activity]);
+      onChange([...activities, { ...activity, id: Date.now() }]);
     } else {
       // Update an existing activity
-      const updatedActivities = activities.map((a) =>
-        a.id === selectedActivity.id ? activity : a
+      onChange(
+        activities.map((a) => (a.id === selectedActivity.id ? activity : a))
       );
-      setActivities(updatedActivities);
     }
     handleClose();
   };
 
-  const handleDelete = (e: React.MouseEvent, index: number) => {
+  const handleDelete = (e: React.MouseEvent, activity: Activity) => {
     e.stopPropagation(); // Prevent triggering the parent div's onClick
-    const updatedActivities = activities.filter((_, i) => i !== index);
-    setActivities(updatedActivities);
+    if (!window.confirm(`Delete "${activity.title}"?`)) return;
+    onChange(activities.filter((a) => a.id !== activity.id));
   };
 
   const handleEditClick = (e: React.MouseEvent, activity: Activity) => {
@@ -132,9 +89,12 @@ const ActivityList: React.FC<ActivityListProps> = ({ onAddToSchedule }) => {
       </div>
       <div className="flex-1 overflow-y-auto px-4">
         <div className="space-y-4 pb-4">
-          {activities.map((activity, index) => (
+          {activities.length === 0 && (
+            <p className="text-gray-500">No activities yet. Use + to add one.</p>
+          )}
+          {activities.map((activity) => (
             <div
-              key={index}
+              key={activity.id}
               className="rounded-lg border border-gray-200 p-4 shadow-sm hover:shadow-md transition-shadow"
             >
               <div className="flex items-center">
@@ -155,7 +115,7 @@ const ActivityList: React.FC<ActivityListProps> = ({ onAddToSchedule }) => {
                 </div>
               </div>
               <div className="mt-3 flex gap-2 justify-end">
-                <button onClick={(e) => handleEditClick(e, activity)}>
+                <button onClick={(e) => handleEditClick(e, activity)} title="Edit">
                   <svg
                     className="w-[28px] h-[28px] text-yellow-600"
                     xmlns="http://www.w3.org/2000/svg"
@@ -173,7 +133,7 @@ const ActivityList: React.FC<ActivityListProps> = ({ onAddToSchedule }) => {
                     />
                   </svg>
                 </button>
-                <button onClick={(e) => handleDelete(e, index)}>
+                <button onClick={(e) => handleDelete(e, activity)} title="Delete">
                   <svg
                     className="w-[28px] h-[28px] text-red-600"
                     xmlns="http://www.w3.org/2000/svg"
@@ -191,7 +151,10 @@ const ActivityList: React.FC<ActivityListProps> = ({ onAddToSchedule }) => {
                     />
                   </svg>
                 </button>
-                <button onClick={(e) => handleAddToSchedule(e, activity)}>
+                <button
+                  onClick={(e) => handleAddToSchedule(e, activity)}
+                  title="Add to schedule"
+                >
                   <svg
                     className="w-[28px] h-[28px] text-green-600"
                     xmlns="http://www.w3.org/2000/svg"

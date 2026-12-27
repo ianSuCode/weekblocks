@@ -1,54 +1,60 @@
-# React + TypeScript + Vite
+# Weekly Schedule
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+A drag-and-drop weekly planner built with React, TypeScript and Vite.
 
-Currently, two official plugins are available:
+**Live demo:** https://iansucode.github.io/weekly-schedule/
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Babel](https://babeljs.io/) for Fast Refresh
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/) for Fast Refresh
+## Features
 
-## Expanding the ESLint configuration
+- **Activity list**: create, edit and delete reusable activities (title, description, place, duration, color).
+- **Weekly grid**: Sunday to Saturday, 6 AM to 8 PM, in 5-minute steps.
+- **Add to schedule**: an activity drops into the first free slot of the week.
+- **Drag and resize**: move an item to another day or time, or drag its bottom edge to change its length. Items cannot overlap.
+- **Saved in the browser**: activities and the schedule are kept in `localStorage`, so they survive a page reload. Editing an activity updates its name and color on the schedule too.
+- **Clear**: empty the whole week with one button.
 
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
+## Tech stack
 
-```js
-export default tseslint.config({
-  extends: [
-    // Remove ...tseslint.configs.recommended and replace with this
-    ...tseslint.configs.recommendedTypeChecked,
-    // Alternatively, use this for stricter rules
-    ...tseslint.configs.strictTypeChecked,
-    // Optionally, add this for stylistic rules
-    ...tseslint.configs.stylisticTypeChecked,
-  ],
-  languageOptions: {
-    // other options...
-    parserOptions: {
-      project: ['./tsconfig.node.json', './tsconfig.app.json'],
-      tsconfigRootDir: import.meta.dirname,
-    },
-  },
-})
+- React 19 + TypeScript
+- Vite 6
+- Tailwind CSS 4
+- [react-grid-layout](https://github.com/react-grid-layout/react-grid-layout) for the drag-and-drop grid
+- [Headless UI](https://headlessui.com/) for dialogs
+
+## Run locally
+
+Requires Node.js 20 or newer.
+
+```bash
+npm install
+npm run dev
 ```
 
-You can also install [eslint-plugin-react-x](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-dom) for React-specific lint rules:
+Then open http://localhost:5173.
 
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
+Other scripts:
 
-export default tseslint.config({
-  plugins: {
-    // Add the react-x and react-dom plugins
-    'react-x': reactX,
-    'react-dom': reactDom,
-  },
-  rules: {
-    // other rules...
-    // Enable its recommended typescript rules
-    ...reactX.configs['recommended-typescript'].rules,
-    ...reactDom.configs.recommended.rules,
-  },
-})
+| Command | What it does |
+| --- | --- |
+| `npm run build` | Type-check and build to `dist/` |
+| `npm run preview` | Serve the built app |
+| `npm run lint` | Run ESLint |
+
+## Project structure
+
 ```
+src/
+  App.tsx                    App settings, schedule state, "add to schedule" logic
+  components/
+    ActivityList.tsx         Activity cards with edit / delete / add buttons
+    ActivityForm.tsx         Create / edit form
+    WeeklySchedule.tsx       The weekly grid (react-grid-layout)
+  hooks/usePersistentState.ts  useState backed by localStorage
+  defaultActivities.ts       Sample activities for the first visit
+```
+
+Settings such as the first hour, number of hours, step size and colors are in `src/App.tsx`.
+
+## Deployment
+
+Every push to `main` builds the app and publishes it to GitHub Pages through `.github/workflows/deploy.yml`.
